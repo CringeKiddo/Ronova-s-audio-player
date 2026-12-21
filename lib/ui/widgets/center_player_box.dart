@@ -11,6 +11,7 @@ import '../../core/providers/audio_library_provider.dart';
 import '../../core/providers/theme_settings_provider.dart';
 import '../../core/services/native_platform_service.dart';
 import '../../core/theme/ronova_palette.dart';
+import 'export_audio_sheet.dart';
 import 'glass_sheet.dart';
 import 'info_badge_tooltip.dart';
 import 'ronova_widgets.dart';
@@ -24,44 +25,33 @@ const Color _okGreen = Color(0xFF4ADE80);
 // Entry point: spring / scale dialog
 // ---------------------------------------------------------------------------------------------
 
-/// Opens the detached center player box with a springy scale-in rising from the mini-player.
+/// Opens the detached center player box with a soft fade, a gentle rise and a tiny scale-in.
 Future<void> showCenterPlayerBox(BuildContext context) {
   HapticFeedback.lightImpact();
   return showGeneralDialog<void>(
     context: context,
     barrierDismissible: true,
     barrierLabel: 'Close player',
-    barrierColor: Colors.black.withValues(alpha: 0.58),
-    transitionDuration: const Duration(milliseconds: 520),
+    barrierColor: Colors.black.withValues(alpha: 0.5),
+    transitionDuration: const Duration(milliseconds: 360),
     pageBuilder: (context, animation, secondaryAnimation) {
       return const SafeArea(child: Center(child: CenterPlayerBox()));
     },
     transitionBuilder: (context, animation, secondaryAnimation, child) {
       final closing = animation.status == AnimationStatus.reverse;
-      final scale = CurveTween(curve: closing ? Curves.easeInCubic : const _SpringCurve()).animate(animation);
-      final fade = CurveTween(
-        curve: closing ? const Interval(0.35, 1.0, curve: Curves.easeIn) : const Interval(0.0, 0.55, curve: Curves.easeOut),
-      ).animate(animation);
+      final eased = CurveTween(curve: closing ? Curves.easeInCubic : Curves.easeOutCubic).animate(animation);
       return FadeTransition(
-        opacity: fade,
-        child: ScaleTransition(
-          alignment: const Alignment(0, 1.05),
-          scale: Tween<double>(begin: 0.78, end: 1.0).animate(scale),
-          child: child,
+        opacity: eased,
+        child: SlideTransition(
+          position: Tween<Offset>(begin: const Offset(0, 0.05), end: Offset.zero).animate(eased),
+          child: ScaleTransition(
+            scale: Tween<double>(begin: 0.95, end: 1.0).animate(eased),
+            child: child,
+          ),
         ),
       );
     },
   );
-}
-
-/// Damped spring: overshoots by a few percent, then settles.
-class _SpringCurve extends Curve {
-  const _SpringCurve();
-
-  @override
-  double transformInternal(double t) {
-    return 1.0 - math.exp(-5.4 * t) * math.cos(2 * math.pi * 2.2 * t);
-  }
 }
 
 // ---------------------------------------------------------------------------------------------
@@ -138,9 +128,9 @@ Rect? _rectOf(BuildContext context) {
 // The box
 // ---------------------------------------------------------------------------------------------
 
-/// Floating, detached, frosted player: album-art gradient + luminous edge glow, spinning note
-/// badge, speed / reverb / room-space controls, seek bar, full transport, volume upscaler with a
-/// live limiter meter and the Ronova Mode calibration sequence.
+/// Floating, detached player: clean tinted card, a round cover disc that slowly spins (toggle), speed /
+/// reverb / room-space controls, seek bar, full transport, volume upscaler with a live limiter meter,
+/// the Ronova Mode calibration sequence and a "Save to Downloads" button.
 class CenterPlayerBox extends ConsumerStatefulWidget {
   const CenterPlayerBox({super.key});
 
@@ -149,17 +139,15 @@ class CenterPlayerBox extends ConsumerStatefulWidget {
 }
 
 class _CenterPlayerBoxState extends ConsumerState<CenterPlayerBox> with TickerProviderStateMixin {
-  late final AnimationController _spin = AnimationController(vsync: this, duration: const Duration(milliseconds: 5200));
-  late final AnimationController _edge = AnimationController(vsync: this, duration: const Duration(seconds: 12))
-    ..repeat();
-  late final AnimationController _breathe = AnimationController(vsync: this, duration: const Duration(milliseconds: 3200))
-    ..repeat(reverse: true);
+  // One slow revolution every 26 seconds.
+  late final AnimationController _spin = AnimationController(vsync: this, duration: const Duration(seconds: 26));
   late final AnimationController _calib = AnimationController(vsync: this, duration: const Duration(milliseconds: 2500));
   final ValueNotifier<double?> _seekDrag = ValueNotifier<double?>(null);
 
   bool _speedOpen = false;
   bool _roomOpen = false;
   bool _calibrating = false;
+  bool _repeating = false;
   HeadsetHardwareInfo? _scan;
 
   @override
@@ -167,7 +155,12 @@ class _CenterPlayerBoxState extends ConsumerState<CenterPlayerBox> with TickerPr
     super.initState();
     ref.listenManual<bool>(
       audioLibraryProvider.select((s) => s.isPlaying),
-      (previous, next) => _syncSpin(next),
+      (previous, next) => _syncSpin(),
+      fireImmediately: true,
+    );
+    ref.listenManual<bool>(
+      themeSettingsProvider.select((t) => t.spinDisc),
+      (previous, next) => _syncSpin(),
       fireImmediately: true,
     );
   }
@@ -175,17 +168,38 @@ class _CenterPlayerBoxState extends ConsumerState<CenterPlayerBox> with TickerPr
   @override
   void dispose() {
     _spin.dispose();
-    _edge.dispose();
-    _breathe.dispose();
     _calib.dispose();
     _seekDrag.dispose();
     super.dispose();
   }
 
-  void _syncSpin(bool playing) {
-    if (playing) {
-      if (!_spin.isAnimating) _spin.repeat();
+  /// Spins only while a song plays AND the toggle is on. Turning it off eases the disc back upright.
+  void _syncSpin() {
+    final playing = ref.read(audioLibraryProvider).isPlaying;
+    final enabled = ref.read(themeSettingsProvider).spinDisc;
+    if (!enabled) {
+      _repeating = false;
+      if (_spin.value != 0.0) {
+        final forward = _spin.value >= 0.5;
+        _spin
+            .animateTo(
+              forward ? 1.0 : 0.0,
+              duration: const Duration(milliseconds: 700),
+              curve: Curves.easeOutCubic,
+            )
+            .whenComplete(() {
+          if (mounted && !_repeating && _spin.value >= 1.0) _spin.value = 0.0;
+        });
+      } else {
+        _spin.stop();
+      }
+    } else if (playing) {
+      if (!_repeating) {
+        _repeating = true;
+        _spin.repeat();
+      }
     } else {
+      _repeating = false;
       _spin.stop();
     }
   }
@@ -209,12 +223,12 @@ class _CenterPlayerBoxState extends ConsumerState<CenterPlayerBox> with TickerPr
     return Material(
       type: MaterialType.transparency,
       child: Padding(
-        padding: const EdgeInsets.symmetric(horizontal: 18),
+        padding: const EdgeInsets.symmetric(horizontal: 16),
         child: ConstrainedBox(
-          constraints: BoxConstraints(maxWidth: 460, maxHeight: maxHeight),
+          constraints: BoxConstraints(maxWidth: 440, maxHeight: maxHeight),
           child: TweenAnimationBuilder<_BoxColors>(
             tween: _BoxColorsTween(end: target),
-            duration: const Duration(milliseconds: 620),
+            duration: const Duration(milliseconds: 420),
             curve: Curves.easeOutCubic,
             builder: (context, colors, _) => _buildBox(context, p, track, colors),
           ),
@@ -224,106 +238,66 @@ class _CenterPlayerBoxState extends ConsumerState<CenterPlayerBox> with TickerPr
   }
 
   Widget _buildBox(BuildContext context, RonovaPalette p, AudioTrack track, _BoxColors c) {
-    const radius = 34.0;
-    final base = p.isAbyss ? const Color(0xFF0D1120) : Colors.white;
-    final baseColor = base.withValues(alpha: kUseBackdropBlur ? (p.isAbyss ? 0.80 : 0.82) : 0.94);
+    const radius = 32.0;
+    final base = p.isAbyss ? const Color(0xFF0C1020) : const Color(0xFFF7F8FC);
+    final borderColor = (p.isAbyss ? Colors.white : Colors.black).withValues(alpha: p.isAbyss ? 0.09 : 0.07);
 
-    return Stack(
-      children: <Widget>[
-        RepaintBoundary(
-          child: DecoratedBox(
+    return RepaintBoundary(
+      child: DecoratedBox(
         decoration: BoxDecoration(
           borderRadius: BorderRadius.circular(radius),
           boxShadow: <BoxShadow>[
-            BoxShadow(color: c.a.withValues(alpha: 0.34), blurRadius: 42, spreadRadius: 1, offset: const Offset(-4, 6)),
-            BoxShadow(color: c.b.withValues(alpha: 0.30), blurRadius: 42, spreadRadius: 1, offset: const Offset(4, 6)),
+            BoxShadow(color: Colors.black.withValues(alpha: 0.38), blurRadius: 30, offset: const Offset(0, 12)),
           ],
         ),
-        child: ClipRRect(
-          borderRadius: BorderRadius.circular(radius),
-          child: maybeBackdropBlur(
-            sigma: 26,
+        child: DecoratedBox(
+          position: DecorationPosition.foreground,
+          decoration: BoxDecoration(borderRadius: BorderRadius.circular(radius), border: Border.all(color: borderColor)),
+          child: ClipRRect(
+            borderRadius: BorderRadius.circular(radius),
             child: DecoratedBox(
               decoration: BoxDecoration(
                 gradient: LinearGradient(
-                  begin: Alignment.topLeft,
-                  end: Alignment.bottomRight,
+                  begin: Alignment.topCenter,
+                  end: Alignment.bottomCenter,
                   colors: <Color>[
-                    Color.alphaBlend(c.a.withValues(alpha: 0.32), baseColor),
-                    Color.alphaBlend(c.deep.withValues(alpha: 0.30), baseColor),
-                    Color.alphaBlend(c.b.withValues(alpha: 0.26), baseColor),
+                    Color.alphaBlend(c.a.withValues(alpha: p.isAbyss ? 0.22 : 0.17), base),
+                    Color.alphaBlend(c.b.withValues(alpha: p.isAbyss ? 0.10 : 0.08), base),
                   ],
                 ),
               ),
-              child: Stack(
-                children: <Widget>[
-                  Positioned.fill(
-                    child: IgnorePointer(
-                      child: DecoratedBox(
-                        decoration: BoxDecoration(
-                          gradient: RadialGradient(
-                            center: const Alignment(-0.7, -1.15),
-                            radius: 1.25,
-                            colors: <Color>[Colors.white.withValues(alpha: p.isAbyss ? 0.10 : 0.35), Colors.transparent],
-                          ),
-                        ),
-                      ),
-                    ),
-                  ),
-                  SingleChildScrollView(
-                    physics: const BouncingScrollPhysics(),
-                    padding: const EdgeInsets.fromLTRB(20, 0, 20, 20),
-                    child: Column(
-                      mainAxisSize: MainAxisSize.min,
-                      crossAxisAlignment: CrossAxisAlignment.stretch,
-                      children: <Widget>[
-                        _handle(p),
-                        _topControls(p, c),
-                        _panels(p, c),
-                        const SizedBox(height: 16),
-                        _artSection(p, c, track),
-                        const SizedBox(height: 18),
-                        _titleBlock(p, track),
-                        const SizedBox(height: 4),
-                        _timeline(p, c),
-                        const SizedBox(height: 6),
-                        _transport(p, c),
-                        const SizedBox(height: 10),
-                        _queueChip(p, c),
-                        _calibrationPanel(p),
-                        const SizedBox(height: 14),
-                        _bottomBar(p, c),
-                      ],
-                    ),
-                  ),
-                ],
+              child: SingleChildScrollView(
+                physics: const BouncingScrollPhysics(),
+                padding: const EdgeInsets.fromLTRB(20, 0, 20, 20),
+                child: Column(
+                  mainAxisSize: MainAxisSize.min,
+                  crossAxisAlignment: CrossAxisAlignment.stretch,
+                  children: <Widget>[
+                    _handle(p),
+                    _headerRow(p, c, track),
+                    const SizedBox(height: 14),
+                    _artSection(p, c, track),
+                    const SizedBox(height: 20),
+                    _titleBlock(p, track),
+                    const SizedBox(height: 4),
+                    _timeline(p, c),
+                    const SizedBox(height: 6),
+                    _transport(p, c),
+                    const SizedBox(height: 16),
+                    _effectsRow(p, c),
+                    _panels(p, c),
+                    const SizedBox(height: 14),
+                    _queueChip(p, c),
+                    _calibrationPanel(p),
+                    const SizedBox(height: 14),
+                    _bottomBar(p, c),
+                  ],
+                ),
               ),
             ),
           ),
         ),
       ),
-        ),
-        // Animated glow lives on its OWN layer: only this thin ring repaints each frame, not the
-        // whole player (shadows, gradients, text, sliders).
-        Positioned.fill(
-          child: IgnorePointer(
-            child: RepaintBoundary(
-              child: CustomPaint(
-                painter: _EdgeGlowPainter(
-                  a: c.a,
-                  b: c.b,
-                  radius: radius,
-                  spin: _edge,
-                  breathe: _breathe,
-                  edgeWidth: 1.8,
-                  haloWidth: 9,
-                  haloBlur: 7,
-                ),
-              ),
-            ),
-          ),
-        ),
-      ],
     );
   }
 
@@ -337,13 +311,13 @@ class _CenterPlayerBoxState extends ConsumerState<CenterPlayerBox> with TickerPr
         if ((details.primaryVelocity ?? 0) > 500) Navigator.of(context).maybePop();
       },
       child: SizedBox(
-        height: 30,
+        height: 28,
         child: Center(
           child: Container(
-            width: 42,
+            width: 38,
             height: 4,
             decoration: BoxDecoration(
-              color: p.textMuted.withValues(alpha: 0.5),
+              color: p.textMuted.withValues(alpha: 0.45),
               borderRadius: BorderRadius.circular(2),
             ),
           ),
@@ -360,7 +334,7 @@ class _CenterPlayerBoxState extends ConsumerState<CenterPlayerBox> with TickerPr
     required IconData icon,
     required VoidCallback onTap,
     bool active = false,
-    double size = 44,
+    double size = 42,
     String? tooltip,
   }) {
     final button = PressableScale(
@@ -368,17 +342,16 @@ class _CenterPlayerBoxState extends ConsumerState<CenterPlayerBox> with TickerPr
         HapticFeedback.selectionClick();
         onTap();
       },
-      child: Container(
+      child: AnimatedContainer(
+        duration: const Duration(milliseconds: 220),
+        curve: Curves.easeOutCubic,
         width: size,
         height: size,
         decoration: BoxDecoration(
           shape: BoxShape.circle,
           gradient: active ? c.gradient : null,
           color: active ? null : p.surface,
-          border: Border.all(color: active ? Colors.transparent : c.a.withValues(alpha: 0.35)),
-          boxShadow: active
-              ? <BoxShadow>[BoxShadow(color: c.a.withValues(alpha: 0.5), blurRadius: 16)]
-              : null,
+          border: Border.all(color: active ? Colors.transparent : p.border),
         ),
         child: Icon(icon, size: size * 0.5, color: active ? _onColor(c.a) : p.textPrimary),
       ),
@@ -395,7 +368,7 @@ class _CenterPlayerBoxState extends ConsumerState<CenterPlayerBox> with TickerPr
     required VoidCallback onTap,
   }) {
     return PressableScale(
-      scale: 0.94,
+      scale: 0.95,
       onTap: () {
         HapticFeedback.selectionClick();
         onTap();
@@ -403,19 +376,18 @@ class _CenterPlayerBoxState extends ConsumerState<CenterPlayerBox> with TickerPr
       child: AnimatedContainer(
         duration: const Duration(milliseconds: 240),
         curve: Curves.easeOutCubic,
-        height: 40,
-        padding: const EdgeInsets.symmetric(horizontal: 12),
+        height: 38,
+        padding: const EdgeInsets.symmetric(horizontal: 13),
         decoration: BoxDecoration(
-          borderRadius: BorderRadius.circular(20),
+          borderRadius: BorderRadius.circular(19),
           gradient: active ? c.gradient : null,
           color: active ? null : p.surface,
-          border: Border.all(color: active ? Colors.transparent : c.a.withValues(alpha: 0.35)),
-          boxShadow: active ? <BoxShadow>[BoxShadow(color: c.a.withValues(alpha: 0.45), blurRadius: 16)] : null,
+          border: Border.all(color: active ? Colors.transparent : p.border),
         ),
         child: Row(
           mainAxisSize: MainAxisSize.min,
           children: <Widget>[
-            Icon(icon, size: 18, color: active ? _onColor(c.a) : p.textPrimary),
+            Icon(icon, size: 17, color: active ? _onColor(c.a) : p.textPrimary),
             const SizedBox(width: 6),
             Text(
               label,
@@ -453,116 +425,95 @@ class _CenterPlayerBoxState extends ConsumerState<CenterPlayerBox> with TickerPr
     );
   }
 
-  // ---- Top row: volume | speed + reverb (+ room space drawer) ---------------------------------------
+  // ---- Header: volume | title | save ---------------------------------------------------------------
 
-  Widget _topControls(RonovaPalette p, _BoxColors c) {
-    return Column(
-      crossAxisAlignment: CrossAxisAlignment.stretch,
+  Widget _headerRow(RonovaPalette p, _BoxColors c, AudioTrack track) {
+    return Row(
       children: <Widget>[
-        Row(
-          children: <Widget>[
-            Consumer(
-              builder: (context, ref, _) {
-                final volume = ref.watch(audioLibraryProvider.select((s) => s.masterVolume));
-                final icon = volume <= 0.001
-                    ? Icons.volume_off_rounded
-                    : (volume < 0.5 ? Icons.volume_down_rounded : Icons.volume_up_rounded);
-                return Builder(
-                  builder: (buttonContext) => _circleButton(
-                    p: p,
-                    c: c,
-                    icon: icon,
-                    tooltip: 'Volume',
-                    onTap: () {
-                      final anchor = _rectOf(buttonContext);
-                      if (anchor != null) _openVolume(anchor, c);
-                    },
-                  ),
-                );
-              },
-            ),
-            const SizedBox(width: 10),
-            Expanded(
-              child: Align(
-                alignment: Alignment.centerRight,
-                child: FittedBox(
-                  fit: BoxFit.scaleDown,
-                  child: Consumer(
-                    builder: (context, ref, _) {
-                      final view = ref.watch(audioLibraryProvider.select((s) => (s.speed, s.reverbEnabled)));
-                      final controller = ref.read(audioLibraryProvider.notifier);
-                      return Row(
-                        mainAxisSize: MainAxisSize.min,
-                        children: <Widget>[
-                          _pill(
-                            p: p,
-                            c: c,
-                            icon: Icons.speed_rounded,
-                            label: '${view.$1.toStringAsFixed(2)}x',
-                            active: _speedOpen || (view.$1 - 1.0).abs() > 0.001,
-                            onTap: () => setState(() => _speedOpen = !_speedOpen),
-                          ),
-                          InfoBadge(topic: InfoTopic.speed, size: 14, tint: c.a),
-                          const SizedBox(width: 2),
-                          _pill(
-                            p: p,
-                            c: c,
-                            icon: Icons.blur_on_rounded,
-                            label: 'Reverb',
-                            active: view.$2,
-                            onTap: () => controller.setReverbEnabled(!view.$2),
-                          ),
-                          InfoBadge(topic: InfoTopic.pitchLinkedReverb, size: 14, tint: c.a),
-                        ],
-                      );
-                    },
-                  ),
-                ),
-              ),
-            ),
-          ],
-        ),
-        const SizedBox(height: 4),
-        Align(
-          alignment: Alignment.centerRight,
-          child: Row(
-            mainAxisSize: MainAxisSize.min,
-            children: <Widget>[
-              PressableScale(
-                scale: 0.95,
+        Consumer(
+          builder: (context, ref, _) {
+            final volume = ref.watch(audioLibraryProvider.select((s) => s.masterVolume));
+            final icon = volume <= 0.001
+                ? Icons.volume_off_rounded
+                : (volume < 0.5 ? Icons.volume_down_rounded : Icons.volume_up_rounded);
+            return Builder(
+              builder: (buttonContext) => _circleButton(
+                p: p,
+                c: c,
+                icon: icon,
+                tooltip: 'Volume',
                 onTap: () {
-                  HapticFeedback.selectionClick();
-                  setState(() => _roomOpen = !_roomOpen);
+                  final anchor = _rectOf(buttonContext);
+                  if (anchor != null) _openVolume(anchor, c);
                 },
-                child: Padding(
-                  padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 6),
-                  child: Row(
-                    mainAxisSize: MainAxisSize.min,
-                    children: <Widget>[
-                      Text(
-                        'Room Space',
-                        style: TextStyle(
-                          fontSize: 12,
-                          fontWeight: FontWeight.w700,
-                          color: _roomOpen ? c.a : p.textSecondary,
-                        ),
-                      ),
-                      const SizedBox(width: 2),
-                      AnimatedRotation(
-                        turns: _roomOpen ? 0.5 : 0.0,
-                        duration: const Duration(milliseconds: 260),
-                        curve: Curves.easeOutBack,
-                        child: Icon(Icons.keyboard_arrow_down_rounded, size: 22, color: _roomOpen ? c.a : p.textSecondary),
-                      ),
-                    ],
-                  ),
-                ),
               ),
-              InfoBadge(topic: InfoTopic.roomSpace, size: 14, tint: c.a),
-            ],
+            );
+          },
+        ),
+        Expanded(
+          child: Center(
+            child: Text(
+              'NOW PLAYING',
+              style: TextStyle(fontSize: 11.5, fontWeight: FontWeight.w800, letterSpacing: 1.8, color: p.textMuted),
+            ),
           ),
         ),
+        _circleButton(
+          p: p,
+          c: c,
+          icon: Icons.download_rounded,
+          tooltip: 'Save to Downloads',
+          onTap: () => unawaited(showExportSheet(context, track)),
+        ),
       ],
+    );
+  }
+
+  // ---- Speed | Reverb | Room space --------------------------------------------------------------------
+
+  Widget _effectsRow(RonovaPalette p, _BoxColors c) {
+    return Consumer(
+      builder: (context, ref, _) {
+        final view = ref.watch(audioLibraryProvider.select((s) => (s.speed, s.reverbEnabled)));
+        final controller = ref.read(audioLibraryProvider.notifier);
+        return Wrap(
+          alignment: WrapAlignment.center,
+          crossAxisAlignment: WrapCrossAlignment.center,
+          spacing: 2,
+          runSpacing: 8,
+          children: <Widget>[
+            _pill(
+              p: p,
+              c: c,
+              icon: Icons.speed_rounded,
+              label: '${view.$1.toStringAsFixed(2)}x',
+              active: _speedOpen || (view.$1 - 1.0).abs() > 0.001,
+              onTap: () => setState(() => _speedOpen = !_speedOpen),
+            ),
+            InfoBadge(topic: InfoTopic.speed, size: 14, tint: c.a),
+            const SizedBox(width: 6),
+            _pill(
+              p: p,
+              c: c,
+              icon: Icons.blur_on_rounded,
+              label: 'Reverb',
+              active: view.$2,
+              onTap: () => controller.setReverbEnabled(!view.$2),
+            ),
+            InfoBadge(topic: InfoTopic.pitchLinkedReverb, size: 14, tint: c.a),
+            const SizedBox(width: 6),
+            _pill(
+              p: p,
+              c: c,
+              icon: Icons.meeting_room_rounded,
+              label: 'Room',
+              active: _roomOpen,
+              onTap: () => setState(() => _roomOpen = !_roomOpen),
+            ),
+            InfoBadge(topic: InfoTopic.roomSpace, size: 14, tint: c.a),
+          ],
+        );
+      },
     );
   }
 
@@ -681,14 +632,16 @@ class _CenterPlayerBoxState extends ConsumerState<CenterPlayerBox> with TickerPr
     );
   }
 
-  // ---- Album art ---------------------------------------------------------------------------------------
+  // ---- Album art (round disc) ------------------------------------------------------------------------
 
   Widget _artSection(RonovaPalette p, _BoxColors c, AudioTrack track) {
     return LayoutBuilder(
       builder: (context, constraints) {
         final screenHeight = MediaQuery.sizeOf(context).height;
-        final wanted = screenHeight < 700 ? 176.0 : (screenHeight < 800 ? 204.0 : 232.0);
-        final size = math.min(wanted, constraints.maxWidth - 8);
+        final wanted = screenHeight < 700 ? 168.0 : (screenHeight < 800 ? 196.0 : 224.0);
+        final size = math.min(wanted, constraints.maxWidth - 24);
+        const ringInset = 5.0;
+        final inner = size - ringInset * 2;
         return Center(
           child: SizedBox(
             width: size,
@@ -700,36 +653,31 @@ class _CenterPlayerBoxState extends ConsumerState<CenterPlayerBox> with TickerPr
                   child: RepaintBoundary(
                     child: DecoratedBox(
                       decoration: BoxDecoration(
-                        borderRadius: BorderRadius.circular(28),
+                        shape: BoxShape.circle,
                         boxShadow: <BoxShadow>[
-                          BoxShadow(color: c.a.withValues(alpha: 0.5), blurRadius: 30, offset: const Offset(-5, 8)),
-                          BoxShadow(color: c.b.withValues(alpha: 0.45), blurRadius: 30, offset: const Offset(5, 8)),
+                          BoxShadow(color: c.a.withValues(alpha: 0.34), blurRadius: 24, offset: const Offset(-3, 6)),
+                          BoxShadow(color: c.b.withValues(alpha: 0.28), blurRadius: 24, offset: const Offset(3, 6)),
                         ],
                       ),
-                      child: TrackArtwork(filePath: track.filePath, size: size, radius: 28),
-                    ),
-                  ),
-                ),
-                Positioned.fill(
-                  child: IgnorePointer(
-                    child: RepaintBoundary(
-                      child: CustomPaint(
-                        painter: _EdgeGlowPainter(
-                          a: c.a,
-                          b: c.b,
-                          radius: 28,
-                          spin: _edge,
-                          breathe: _breathe,
-                          edgeWidth: 1.7,
-                          haloWidth: 6,
-                          haloBlur: 5,
+                      child: Padding(
+                        padding: const EdgeInsets.all(ringInset),
+                        child: TrackArtwork(
+                          filePath: track.filePath,
+                          size: inner,
+                          radius: inner / 2,
+                          spin: _spin,
+                          sigilColorA: c.a,
+                          sigilColorB: c.b,
                         ),
                       ),
                     ),
                   ),
                 ),
-                Positioned(top: -12, right: -12, child: _noteBadge(c)),
-                Positioned(left: 10, bottom: 10, child: _dimPill()),
+                Positioned.fill(
+                  child: IgnorePointer(child: CustomPaint(painter: _DiscRingPainter(a: c.a, b: c.b))),
+                ),
+                Positioned(left: -4, bottom: -4, child: _dimPill()),
+                Positioned(right: -4, bottom: -4, child: _spinPill()),
               ],
             ),
           ),
@@ -738,44 +686,44 @@ class _CenterPlayerBoxState extends ConsumerState<CenterPlayerBox> with TickerPr
     );
   }
 
-  Widget _noteBadge(_BoxColors c) {
-    return IgnorePointer(
-      child: RepaintBoundary(
-        child: RotationTransition(
-        turns: _spin,
+  Widget _overlayPill({required IconData icon, required String label, required VoidCallback onTap, String? tooltip}) {
+    final pill = PressableScale(
+      scale: 0.92,
+      onTap: () {
+        HapticFeedback.selectionClick();
+        onTap();
+      },
+      child: ClipRRect(
+        borderRadius: BorderRadius.circular(20),
         child: Container(
-          width: 46,
-          height: 46,
-          decoration: BoxDecoration(
-            shape: BoxShape.circle,
-            gradient: SweepGradient(colors: <Color>[c.a, c.b, c.a]),
-            border: Border.all(color: Colors.white.withValues(alpha: 0.5), width: 1.4),
-            boxShadow: <BoxShadow>[
-              BoxShadow(color: c.a.withValues(alpha: 0.7), blurRadius: 18),
-              BoxShadow(color: c.b.withValues(alpha: 0.5), blurRadius: 24),
-            ],
-          ),
-          child: Stack(
-            alignment: Alignment.center,
+          padding: const EdgeInsets.symmetric(horizontal: 11, vertical: 7),
+          color: Colors.black.withValues(alpha: 0.64),
+          child: Row(
+            mainAxisSize: MainAxisSize.min,
             children: <Widget>[
-              Icon(Icons.music_note_rounded, size: 26, color: _onColor(c.a)),
-              Positioned(
-                top: 5,
-                child: Container(
-                  width: 5,
-                  height: 5,
-                  decoration: BoxDecoration(
-                    shape: BoxShape.circle,
-                    color: Colors.white,
-                    boxShadow: <BoxShadow>[BoxShadow(color: Colors.white.withValues(alpha: 0.9), blurRadius: 6)],
-                  ),
-                ),
-              ),
+              Icon(icon, size: 15, color: Colors.white),
+              const SizedBox(width: 6),
+              Text(label, style: const TextStyle(fontSize: 11.5, fontWeight: FontWeight.w700, color: Colors.white)),
             ],
           ),
         ),
       ),
-      ),
+    );
+    return tooltip == null ? pill : Tooltip(message: tooltip, child: pill);
+  }
+
+  /// Slow spin on / off, saved with the theme settings.
+  Widget _spinPill() {
+    return Consumer(
+      builder: (context, ref, _) {
+        final on = ref.watch(themeSettingsProvider.select((t) => t.spinDisc));
+        return _overlayPill(
+          icon: on ? Icons.sync_rounded : Icons.sync_disabled_rounded,
+          label: on ? 'Spin' : 'Still',
+          tooltip: on ? 'Turn the spinning disc off' : 'Turn the spinning disc on',
+          onTap: () => ref.read(themeSettingsProvider.notifier).setDiscSpin(!on),
+        );
+      },
     );
   }
 
@@ -787,34 +735,13 @@ class _CenterPlayerBoxState extends ConsumerState<CenterPlayerBox> with TickerPr
         final index = level >= 0.75 ? 2 : (level >= 0.25 ? 1 : 0);
         const labels = <String>['Normal', 'Dimmed', 'Hidden'];
         const icons = <IconData>[Icons.visibility_rounded, Icons.brightness_low_rounded, Icons.visibility_off_rounded];
-        return PressableScale(
-          scale: 0.92,
+        return _overlayPill(
+          icon: icons[index],
+          label: 'Art \u00B7 ${labels[index]}',
           onTap: () {
-            HapticFeedback.selectionClick();
             const next = <double>[0.5, 1.0, 0.0];
             ref.read(themeSettingsProvider.notifier).setArtDimLevel(next[index]);
           },
-          child: ClipRRect(
-            borderRadius: BorderRadius.circular(20),
-            child: maybeBackdropBlur(
-              sigma: 10,
-              child: Container(
-                padding: const EdgeInsets.symmetric(horizontal: 11, vertical: 7),
-                color: Colors.black.withValues(alpha: kUseBackdropBlur ? 0.46 : 0.66),
-                child: Row(
-                  mainAxisSize: MainAxisSize.min,
-                  children: <Widget>[
-                    Icon(icons[index], size: 15, color: Colors.white),
-                    const SizedBox(width: 6),
-                    Text(
-                      'Art \u00B7 ${labels[index]}',
-                      style: const TextStyle(fontSize: 11.5, fontWeight: FontWeight.w700, color: Colors.white),
-                    ),
-                  ],
-                ),
-              ),
-            ),
-          ),
         );
       },
     );
@@ -824,17 +751,19 @@ class _CenterPlayerBoxState extends ConsumerState<CenterPlayerBox> with TickerPr
 
   Widget _titleBlock(RonovaPalette p, AudioTrack track) {
     return Column(
-      crossAxisAlignment: CrossAxisAlignment.start,
+      crossAxisAlignment: CrossAxisAlignment.stretch,
       children: <Widget>[
         AutoMarquee(
           text: track.title,
           height: 30,
+          centered: true,
           style: RonovaFonts.display(size: 22, color: p.textPrimary),
         ),
         const SizedBox(height: 2),
         Text(
           track.artist.isEmpty ? 'Unknown artist' : track.artist,
           maxLines: 1,
+          textAlign: TextAlign.center,
           overflow: TextOverflow.ellipsis,
           style: TextStyle(fontSize: 14.5, color: p.textSecondary),
         ),
@@ -953,8 +882,7 @@ class _CenterPlayerBoxState extends ConsumerState<CenterPlayerBox> with TickerPr
                       shape: BoxShape.circle,
                       gradient: c.gradient,
                       boxShadow: <BoxShadow>[
-                        BoxShadow(color: c.a.withValues(alpha: 0.6), blurRadius: 24, offset: const Offset(-2, 2)),
-                        BoxShadow(color: c.b.withValues(alpha: 0.5), blurRadius: 24, offset: const Offset(2, 2)),
+                        BoxShadow(color: c.a.withValues(alpha: 0.36), blurRadius: 18, offset: const Offset(0, 6)),
                       ],
                     ),
                     child: AnimatedSwitcher(
@@ -1221,9 +1149,8 @@ class _CenterPlayerBoxState extends ConsumerState<CenterPlayerBox> with TickerPr
             builder: (context, ref, _) {
               final view = ref.watch(audioLibraryProvider.select((s) => (s.ronovaModeActive, s.outputRoute.deviceName)));
               final subtitle = _calibrating ? 'Calibrating\u2026' : (view.$1 ? view.$2 : 'Tap to calibrate');
-              return AnimatedBuilder(
-                animation: _breathe,
-                builder: (context, _) {
+              return Builder(
+                builder: (context) {
                   return _actionTile(
                     p: p,
                     icon: Icons.auto_awesome_rounded,
@@ -1232,7 +1159,6 @@ class _CenterPlayerBoxState extends ConsumerState<CenterPlayerBox> with TickerPr
                     active: view.$1 || _calibrating,
                     glowA: _ronovaCrimson,
                     glowB: _ronovaCelestial,
-                    pulse: 0.78 + 0.22 * _breathe.value,
                     badge: InfoTopic.ronovaMode,
                     badgeTint: view.$1 ? _ronovaCrimson : c.a,
                     onTap: () => unawaited(_toggleRonova()),
@@ -1285,8 +1211,7 @@ class _CenterPlayerBoxState extends ConsumerState<CenterPlayerBox> with TickerPr
               ),
               boxShadow: active
                   ? <BoxShadow>[
-                      BoxShadow(color: glowA.withValues(alpha: 0.46 * pulse), blurRadius: 24, offset: const Offset(-3, 2)),
-                      BoxShadow(color: glowB.withValues(alpha: 0.40 * pulse), blurRadius: 24, offset: const Offset(3, 2)),
+                      BoxShadow(color: glowA.withValues(alpha: 0.26 * pulse), blurRadius: 16, offset: const Offset(0, 4)),
                     ]
                   : null,
             ),
@@ -1361,70 +1286,39 @@ class _CenterPlayerBoxState extends ConsumerState<CenterPlayerBox> with TickerPr
 }
 
 // ---------------------------------------------------------------------------------------------
-// Edge glow painter (box perimeter + album artwork)
+// Disc ring (static: painted once, never repaints while the disc spins)
 // ---------------------------------------------------------------------------------------------
 
-/// A clean, crisp gradient outline with a soft halo. The two colours slowly orbit the edge and the
-/// halo breathes, so the glow reads as luminous without ever hiding the content.
-class _EdgeGlowPainter extends CustomPainter {
-  _EdgeGlowPainter({
-    required this.a,
-    required this.b,
-    required this.radius,
-    required this.spin,
-    required this.breathe,
-    required this.edgeWidth,
-    required this.haloWidth,
-    required this.haloBlur,
-  }) : super(repaint: Listenable.merge(<Listenable>[spin, breathe]));
+class _DiscRingPainter extends CustomPainter {
+  const _DiscRingPainter({required this.a, required this.b});
 
   final Color a;
   final Color b;
-  final double radius;
-  final Animation<double> spin;
-  final Animation<double> breathe;
-  final double edgeWidth;
-  final double haloWidth;
-  final double haloBlur;
 
   @override
   void paint(Canvas canvas, Size size) {
     if (size.isEmpty) return;
     final rect = Offset.zero & size;
-    final rrect = RRect.fromRectAndRadius(rect, Radius.circular(radius)).deflate(edgeWidth / 2);
-    final shader = SweepGradient(
-      colors: <Color>[a, b, a],
-      transform: GradientRotation(spin.value * 2 * math.pi),
-    ).createShader(rect);
-    final pulse = 0.78 + 0.22 * breathe.value;
-
-    canvas.drawRRect(
-      rrect,
+    final center = rect.center;
+    final radius = size.shortestSide / 2;
+    canvas.drawCircle(
+      center,
+      radius - 2.2,
       Paint()
         ..style = PaintingStyle.stroke
-        ..strokeWidth = haloWidth
-        ..shader = shader
-        ..color = Colors.white.withValues(alpha: 0.55 * pulse)
-        ..maskFilter = MaskFilter.blur(BlurStyle.normal, haloBlur),
+        ..strokeWidth = 3.2
+        ..shader = SweepGradient(colors: <Color>[a, b, a]).createShader(rect),
     );
-    canvas.drawRRect(
-      rrect,
-      Paint()
-        ..style = PaintingStyle.stroke
-        ..strokeWidth = edgeWidth
-        ..shader = shader,
-    );
+    // Faint grooves so the cover reads as a disc.
+    final groove = Paint()
+      ..style = PaintingStyle.stroke
+      ..strokeWidth = 1.0;
+    canvas.drawCircle(center, radius * 0.86, groove..color = Colors.white.withValues(alpha: 0.10));
+    canvas.drawCircle(center, radius * 0.72, groove..color = Colors.white.withValues(alpha: 0.06));
   }
 
   @override
-  bool shouldRepaint(_EdgeGlowPainter old) {
-    return old.a != a ||
-        old.b != b ||
-        old.radius != radius ||
-        old.edgeWidth != edgeWidth ||
-        old.haloWidth != haloWidth ||
-        old.haloBlur != haloBlur;
-  }
+  bool shouldRepaint(_DiscRingPainter old) => old.a != a || old.b != b;
 }
 
 // ---------------------------------------------------------------------------------------------

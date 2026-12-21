@@ -45,7 +45,7 @@ const List<_MenuEntry> _entries = <_MenuEntry>[
 // Trigger button
 // ---------------------------------------------------------------------------------------------
 
-/// Sleek four-point celestial star with a triquetra core and a soft outer glow. It replaces the
+/// Genshin-style "Vision" emblem (ring, star and gem core) with a soft glow. It replaces the
 /// usual three-dots button beside every track and opens the bouncy action popup.
 class GenshinMotifButton extends ConsumerWidget {
   const GenshinMotifButton({
@@ -84,12 +84,14 @@ class GenshinMotifButton extends ConsumerWidget {
         child: SizedBox(
           width: size,
           height: size,
-          child: CustomPaint(
-            painter: GenshinMotifPainter(
-              gradient: p.accentGradient,
-              glowColor1: p.accent1,
-              glowColor2: p.accent2,
-              favorite: track.isFavorite,
+          child: RepaintBoundary(
+            child: CustomPaint(
+              painter: GenshinMotifPainter(
+                gradient: p.accentGradient,
+                glowColor1: p.accent1,
+                glowColor2: p.accent2,
+                favorite: track.isFavorite,
+              ),
             ),
           ),
         ),
@@ -98,7 +100,9 @@ class GenshinMotifButton extends ConsumerWidget {
   }
 }
 
-/// Vector element motif: concave four-point star + interlaced triquetra + soft glow.
+/// Vector "Vision" emblem: a broken gradient ring with diamond studs, a concave four-point star, a
+/// bright inner star and a gem core. Painted statically (radial-gradient glow, no blur filters) so
+/// a long song list scrolls smoothly.
 class GenshinMotifPainter extends CustomPainter {
   const GenshinMotifPainter({
     required this.gradient,
@@ -112,8 +116,8 @@ class GenshinMotifPainter extends CustomPainter {
   final Color glowColor2;
   final bool favorite;
 
-  Path _star(Offset c, double r) {
-    final k = r * 0.17;
+  static Path _star(Offset c, double r, {double pinch = 0.15}) {
+    final k = r * pinch;
     return Path()
       ..moveTo(c.dx, c.dy - r)
       ..quadraticBezierTo(c.dx + k, c.dy - k, c.dx + r, c.dy)
@@ -123,65 +127,89 @@ class GenshinMotifPainter extends CustomPainter {
       ..close();
   }
 
+  static Path _diamond(Offset c, double r) {
+    return Path()
+      ..moveTo(c.dx, c.dy - r)
+      ..lineTo(c.dx + r * 0.66, c.dy)
+      ..lineTo(c.dx, c.dy + r)
+      ..lineTo(c.dx - r * 0.66, c.dy)
+      ..close();
+  }
+
   @override
   void paint(Canvas canvas, Size size) {
     final c = size.center(Offset.zero);
-    final r = size.shortestSide * 0.36;
-    final rect = Rect.fromCircle(center: c, radius: r * 1.2);
-    final star = _star(c, r);
+    final r = size.shortestSide * 0.31;
+    final bounds = Rect.fromCircle(center: c, radius: r * 1.5);
+    final starRect = Rect.fromCircle(center: c, radius: r);
 
-    // Soft outer glow in both accent colours.
-    canvas.drawPath(
-      star,
+    // Soft glow in both accent colours.
+    canvas.drawCircle(
+      c,
+      r * 1.62,
       Paint()
-        ..color = glowColor1.withValues(alpha: 0.55)
-        ..maskFilter = const MaskFilter.blur(BlurStyle.normal, 5),
+        ..shader = RadialGradient(
+          colors: <Color>[
+            glowColor1.withValues(alpha: 0.40),
+            glowColor2.withValues(alpha: 0.15),
+            const Color(0x00000000),
+          ],
+          stops: const <double>[0.0, 0.58, 1.0],
+        ).createShader(Rect.fromCircle(center: c, radius: r * 1.62)),
     );
-    canvas.save();
-    canvas.translate(r * 0.10, 0);
-    canvas.drawPath(
-      star,
-      Paint()
-        ..color = glowColor2.withValues(alpha: 0.40)
-        ..maskFilter = const MaskFilter.blur(BlurStyle.normal, 6),
-    );
-    canvas.restore();
 
-    // Gradient star body.
-    canvas.drawPath(star, Paint()..shader = gradient.createShader(rect));
-
-    // Small diagonal sparkles.
-    final sparkle = Paint()..shader = gradient.createShader(rect);
-    for (final angle in <double>[math.pi / 4, 3 * math.pi / 4, 5 * math.pi / 4, 7 * math.pi / 4]) {
-      final p = c + Offset(math.cos(angle), math.sin(angle)) * (r * 0.92);
-      canvas.drawCircle(p, r * 0.07, sparkle);
-    }
-
-    // Triquetra core: three interlaced rings knocked out of the star.
-    final ringRadius = r * 0.30;
-    final ringOffset = r * 0.19;
-    final knock = Paint()
+    // Ring, broken where the four star points poke through.
+    final ringRadius = r * 1.24;
+    final ring = Paint()
       ..style = PaintingStyle.stroke
-      ..strokeWidth = math.max(1.0, r * 0.085)
-      ..color = const Color(0xCC0A0C12);
-    final shine = Paint()
-      ..style = PaintingStyle.stroke
-      ..strokeWidth = math.max(0.6, r * 0.04)
-      ..color = const Color(0xCCFFFFFF);
-    for (var i = 0; i < 3; i++) {
-      final angle = -math.pi / 2 + i * 2 * math.pi / 3;
-      final center = c + Offset(math.cos(angle), math.sin(angle)) * ringOffset;
-      canvas.drawCircle(center, ringRadius, knock);
-      canvas.drawCircle(center, ringRadius, shine);
-    }
-
-    // Favorites get a small gold dot above the star.
-    if (favorite) {
-      canvas.drawCircle(
-        Offset(c.dx + r * 0.95, c.dy - r * 0.95),
-        r * 0.14,
-        Paint()..color = const Color(0xFFFFD166),
+      ..strokeCap = StrokeCap.round
+      ..strokeWidth = math.max(0.9, r * 0.075)
+      ..shader = gradient.createShader(bounds);
+    const gap = 0.30;
+    for (var i = 0; i < 4; i++) {
+      canvas.drawArc(
+        Rect.fromCircle(center: c, radius: ringRadius),
+        i * math.pi / 2 + gap,
+        math.pi / 2 - gap * 2,
+        false,
+        ring,
       );
+    }
+
+    // Diamond studs on the diagonals of the ring.
+    final stud = Paint()..shader = gradient.createShader(bounds);
+    for (final angle in <double>[math.pi / 4, 3 * math.pi / 4, 5 * math.pi / 4, 7 * math.pi / 4]) {
+      final p = c + Offset(math.cos(angle), math.sin(angle)) * ringRadius;
+      canvas.drawPath(_diamond(p, r * 0.2), stud);
+    }
+
+    // Star body + bright inner star.
+    canvas.drawPath(_star(c, r), Paint()..shader = gradient.createShader(starRect));
+    canvas.drawPath(_star(c, r * 0.54, pinch: 0.2), Paint()..color = Colors.white.withValues(alpha: 0.55));
+
+    // Gem core: dark setting, bright centre.
+    canvas.drawCircle(
+      c,
+      r * 0.2,
+      Paint()
+        ..style = PaintingStyle.stroke
+        ..strokeWidth = math.max(0.8, r * 0.09)
+        ..color = const Color(0xCC0A0C12),
+    );
+    canvas.drawCircle(c, r * 0.1, Paint()..color = Colors.white);
+
+    // Favourites get a small gold spark at the top right.
+    if (favorite) {
+      final spark = c + Offset(r * 1.18, -r * 1.18);
+      canvas.drawCircle(
+        spark,
+        r * 0.46,
+        Paint()
+          ..shader = const RadialGradient(
+            colors: <Color>[Color(0x99FFD166), Color(0x00FFD166)],
+          ).createShader(Rect.fromCircle(center: spark, radius: r * 0.46)),
+      );
+      canvas.drawPath(_star(spark, r * 0.32, pinch: 0.2), Paint()..color = const Color(0xFFFFD166));
     }
   }
 
@@ -238,7 +266,7 @@ Future<void> showGenshinMotifMenu(
     barrierDismissible: true,
     barrierLabel: 'Close menu',
     barrierColor: Colors.black.withValues(alpha: 0.22),
-    transitionDuration: const Duration(milliseconds: 340),
+    transitionDuration: const Duration(milliseconds: 280),
     pageBuilder: (dialogContext, animation, secondaryAnimation) {
       return Stack(
         children: <Widget>[
@@ -257,8 +285,8 @@ Future<void> showGenshinMotifMenu(
       );
     },
     transitionBuilder: (context, animation, secondaryAnimation, child) {
-      final scale = Tween<double>(begin: 0.55, end: 1.0).animate(
-        CurvedAnimation(parent: animation, curve: Curves.easeOutBack, reverseCurve: Curves.easeInCubic),
+      final scale = Tween<double>(begin: 0.82, end: 1.0).animate(
+        CurvedAnimation(parent: animation, curve: Curves.easeOutCubic, reverseCurve: Curves.easeInCubic),
       );
       final fade = CurvedAnimation(
         parent: animation,

@@ -12,6 +12,7 @@ import 'package:marquee/marquee.dart';
 import '../../core/providers/theme_settings_provider.dart';
 import '../../core/services/native_platform_service.dart';
 import '../../core/theme/ronova_palette.dart';
+import 'genshin_sigil.dart';
 import 'video_background.dart';
 
 /// Typography helpers. Display text uses Outfit through google_fonts; if the font cannot be
@@ -415,11 +416,14 @@ class RonovaSwitch extends ConsumerWidget {
 
 /// Shows static text when it fits and a smooth marquee when it overflows.
 class AutoMarquee extends StatelessWidget {
-  const AutoMarquee({super.key, required this.text, required this.style, this.height = 22});
+  const AutoMarquee({super.key, required this.text, required this.style, this.height = 22, this.centered = false});
 
   final String text;
   final TextStyle style;
   final double height;
+
+  /// Centres the text when it fits (it still scrolls from the left when it is too long).
+  final bool centered;
 
   @override
   Widget build(BuildContext context) {
@@ -436,7 +440,7 @@ class AutoMarquee extends StatelessWidget {
           painter.dispose();
           if (!overflows) {
             return Align(
-              alignment: Alignment.centerLeft,
+              alignment: centered ? Alignment.center : Alignment.centerLeft,
               child: Text(text, style: style, maxLines: 1, overflow: TextOverflow.clip),
             );
           }
@@ -459,6 +463,10 @@ class AutoMarquee extends StatelessWidget {
 }
 
 /// Lazy, cached cover-art thumbnail honouring the album-art visibility setting.
+///
+/// Songs without cover art (or with art hidden) show an animated floating "vision" sigil instead
+/// of a plain note. Pass [spin] to slowly rotate the cover itself (used for the round disc in the
+/// player box); the sigil keeps floating upright.
 class TrackArtwork extends ConsumerStatefulWidget {
   const TrackArtwork({
     super.key,
@@ -466,12 +474,20 @@ class TrackArtwork extends ConsumerStatefulWidget {
     this.size = 52,
     this.radius = 14,
     this.glow = false,
+    this.spin,
+    this.sigilColorA,
+    this.sigilColorB,
   });
 
   final String filePath;
   final double size;
   final double radius;
   final bool glow;
+
+  /// Turns of rotation for the cover image (null = no rotation).
+  final Animation<double>? spin;
+  final Color? sigilColorA;
+  final Color? sigilColorB;
 
   @override
   ConsumerState<TrackArtwork> createState() => _TrackArtworkState();
@@ -501,26 +517,43 @@ class _TrackArtworkState extends ConsumerState<TrackArtwork> {
     final dpr = MediaQuery.devicePixelRatioOf(context);
     final pixelSize = (widget.size * dpr).round();
     final radius = BorderRadius.circular(widget.radius);
+    final colorA = widget.sigilColorA ?? p.accent1;
+    final colorB = widget.sigilColorB ?? p.accent2;
 
-    Widget placeholder() {
+    // Neutral tile while the cover is still loading (so the sigil never flashes on songs that do have art).
+    Widget loading() {
+      return DecoratedBox(decoration: BoxDecoration(gradient: p.gradient(alpha: 0.18)));
+    }
+
+    Widget sigil() {
+      const base = Color(0xFF0D1122);
       return DecoratedBox(
-        decoration: BoxDecoration(gradient: p.gradient(alpha: 0.28)),
-        child: Center(
-          child: Icon(Icons.music_note_rounded, size: widget.size * 0.46, color: p.accentText),
+        decoration: BoxDecoration(
+          gradient: LinearGradient(
+            begin: Alignment.topLeft,
+            end: Alignment.bottomRight,
+            colors: <Color>[
+              Color.alphaBlend(colorA.withValues(alpha: 0.26), base),
+              base,
+              Color.alphaBlend(colorB.withValues(alpha: 0.26), base),
+            ],
+          ),
         ),
+        child: GenshinSigil(colorA: colorA, colorB: colorB, size: widget.size),
       );
     }
 
     Widget content;
     if (artDim >= 1.0) {
-      content = placeholder();
+      content = sigil();
     } else {
       content = FutureBuilder<Uint8List?>(
         future: _future,
         builder: (context, snapshot) {
+          if (snapshot.connectionState != ConnectionState.done) return loading();
           final bytes = snapshot.data;
-          if (bytes == null || bytes.isEmpty) return placeholder();
-          return Opacity(
+          if (bytes == null || bytes.isEmpty) return sigil();
+          Widget image = Opacity(
             opacity: (1.0 - artDim).clamp(0.0, 1.0).toDouble(),
             child: Image.memory(
               bytes,
@@ -528,9 +561,14 @@ class _TrackArtworkState extends ConsumerState<TrackArtwork> {
               cacheWidth: pixelSize,
               gaplessPlayback: true,
               filterQuality: FilterQuality.medium,
-              errorBuilder: (context, error, stack) => placeholder(),
+              errorBuilder: (context, error, stack) => sigil(),
             ),
           );
+          final spin = widget.spin;
+          if (spin != null) {
+            image = RepaintBoundary(child: RotationTransition(turns: spin, child: image));
+          }
+          return image;
         },
       );
     }
@@ -668,7 +706,9 @@ class _RonovaBackgroundState extends ConsumerState<RonovaBackground> {
         ColoredBox(color: p.bg),
         if (wallpaper != null) ...<Widget>[
           Positioned.fill(
-            child: isVideoPath(wallpaper)
+            child: config.backgroundVideoPaths.length > 1
+                ? VideoPlaylistBackground(paths: config.backgroundVideoPaths)
+                : isVideoPath(wallpaper)
                 ? VideoBackground(path: wallpaper)
                 : Image.file(
                     File(wallpaper),
