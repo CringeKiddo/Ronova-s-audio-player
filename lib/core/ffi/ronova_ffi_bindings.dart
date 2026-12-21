@@ -40,6 +40,19 @@ typedef _DartSetEqBandTypeFn = void Function(int band, int type);
 typedef _NativeI32FromI32Fn = Int32 Function(Int32 value);
 typedef _DartI32FromI32Fn = int Function(int value);
 
+typedef _NativeExportStartFn = Int32 Function(
+  Pointer<Utf8> inputPath,
+  Pointer<Utf8> outputPath,
+  Int32 format,
+  Int32 sampleRateHz,
+);
+typedef _DartExportStartFn = int Function(
+  Pointer<Utf8> inputPath,
+  Pointer<Utf8> outputPath,
+  int format,
+  int sampleRateHz,
+);
+
 typedef _NativeStringFn = Pointer<Utf8> Function();
 typedef _DartStringFn = Pointer<Utf8> Function();
 
@@ -99,7 +112,13 @@ class RonovaFfiBindings {
         _engageRonovaMode =
             lib.lookupFunction<_NativeI32FromI32Fn, _DartI32FromI32Fn>('ronova_engage_ronova_mode'),
         _setHardwareProfile =
-            lib.lookupFunction<_NativeSetI32Fn, _DartSetI32Fn>('ronova_set_hardware_profile');
+            lib.lookupFunction<_NativeSetI32Fn, _DartSetI32Fn>('ronova_set_hardware_profile'),
+        _exportStart = lib.lookupFunction<_NativeExportStartFn, _DartExportStartFn>('ronova_export_start'),
+        _exportState = lib.lookupFunction<_NativeI32Fn, _DartI32Fn>('ronova_export_state'),
+        _exportProgress = lib.lookupFunction<_NativeI32Fn, _DartI32Fn>('ronova_export_progress_permille'),
+        _exportCancel = lib.lookupFunction<_NativeVoidFn, _DartVoidFn>('ronova_export_cancel'),
+        _exportError = lib.lookupFunction<_NativeStringFn, _DartStringFn>('ronova_export_error'),
+        _exportMp3Supported = lib.lookupFunction<_NativeI32Fn, _DartI32Fn>('ronova_export_mp3_supported');
 
   static const String libraryName = 'libronova_dsp.so';
   static const int eqBandCount = 16;
@@ -145,6 +164,12 @@ class RonovaFfiBindings {
   final _DartSetI32Fn _setMonoMode;
   final _DartI32FromI32Fn _engageRonovaMode;
   final _DartSetI32Fn _setHardwareProfile;
+  final _DartExportStartFn _exportStart;
+  final _DartI32Fn _exportState;
+  final _DartI32Fn _exportProgress;
+  final _DartVoidFn _exportCancel;
+  final _DartStringFn _exportError;
+  final _DartI32Fn _exportMp3Supported;
 
   // ---- Diagnostics ----
 
@@ -210,6 +235,36 @@ class RonovaFfiBindings {
 
   bool engageRonovaMode(bool enabled) => _engageRonovaMode(enabled ? 1 : 0) == statusOk;
   void setHardwareProfile(RonovaHardwareProfile profile) => _setHardwareProfile(profile.id);
+
+  // ---- Offline export (bakes the current sound settings into a file) ----
+
+  /// [format]: 0 = 24-bit WAV, 1 = MP3, 2 = 16-bit WAV (input for the Opus encoder).
+  /// Returns 0 when the background render started, or a negative error code.
+  int exportStart({
+    required String inputPath,
+    required String outputPath,
+    required int format,
+    required int sampleRateHz,
+  }) {
+    final input = inputPath.toNativeUtf8();
+    final output = outputPath.toNativeUtf8();
+    try {
+      return _exportStart(input, output, format, sampleRateHz);
+    } finally {
+      malloc.free(input);
+      malloc.free(output);
+    }
+  }
+
+  /// 0 idle, 1 running, 2 done, 3 failed, 4 cancelled.
+  int get exportState => _exportState();
+
+  /// 0 .. 1.
+  double get exportProgress => (_exportProgress() / 1000.0).clamp(0.0, 1.0).toDouble();
+
+  void exportCancel() => _exportCancel();
+  String get exportError => _exportError().toDartString();
+  bool get exportMp3Supported => _exportMp3Supported() == 1;
 }
 
 /// Spec-facing name for the typed C++ DSP bridge (Batch 4 providers refer to it by this name).
