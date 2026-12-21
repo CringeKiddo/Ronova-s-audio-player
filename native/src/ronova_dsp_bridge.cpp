@@ -3,7 +3,11 @@
 
 #include "ronova_dsp_bridge.h"
 
+#include <string>
+
 #include "ronova_audio_engine.h"
+#include "ronova_mp3_encoder.h"
+#include "ronova_offline_exporter.h"
 
 using ronova::RonovaAudioEngine;
 
@@ -96,5 +100,35 @@ int32_t ronova_engage_ronova_mode(int32_t enabled) {
 void ronova_set_hardware_profile(int32_t profile_id) {
   RonovaAudioEngine::instance().setHardwareProfile(profile_id);
 }
+
+// ---- Offline export ----------------------------------------------------------------------------
+
+int32_t ronova_export_start(const char* input_path, const char* output_path, int32_t format,
+                            int32_t sample_rate_hz) {
+  if (input_path == nullptr || output_path == nullptr || format < 0 || format > 2) {
+    return RONOVA_ERR_INVALID_ARGUMENT;
+  }
+  ronova::ExportRequest request;
+  request.inputPath = input_path;
+  request.outputPath = output_path;
+  request.format = static_cast<ronova::ExportFormat>(format);
+  request.sampleRate = sample_rate_hz;
+  request.settings = RonovaAudioEngine::instance().exportSettings();
+  return ronova::OfflineExporter::instance().start(request);
+}
+
+int32_t ronova_export_state(void) { return ronova::OfflineExporter::instance().state(); }
+
+int32_t ronova_export_progress_permille(void) { return ronova::OfflineExporter::instance().progressPermille(); }
+
+void ronova_export_cancel(void) { ronova::OfflineExporter::instance().cancel(); }
+
+const char* ronova_export_error(void) {
+  thread_local std::string snapshot;
+  snapshot = ronova::OfflineExporter::instance().lastError();
+  return snapshot.c_str();
+}
+
+int32_t ronova_export_mp3_supported(void) { return ronova::Mp3Encoder::available() ? 1 : 0; }
 
 }  // extern "C"

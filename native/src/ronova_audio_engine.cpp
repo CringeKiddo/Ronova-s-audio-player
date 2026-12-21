@@ -470,30 +470,75 @@ void RonovaAudioEngine::setReverbEnabled(bool enabled) {
   feederCv_.notify_all();
 }
 
-void RonovaAudioEngine::setRoomSpace(float roomSpace) { reverb_.setRoomSpace(roomSpace); }
+void RonovaAudioEngine::setRoomSpace(float roomSpace) {
+  reverb_.setRoomSpace(roomSpace);
+  std::lock_guard<std::mutex> lock(settingsMutex_);
+  exportSettings_.roomSpace = std::clamp(roomSpace, 0.0f, 1.0f);
+}
 
 void RonovaAudioEngine::setMasterVolume(float linearGain) {
   masterVolume_.store(std::clamp(linearGain, 0.0f, 1.0f), std::memory_order_relaxed);
 }
 
-void RonovaAudioEngine::setVolumeUpscalerGainDb(float gainDb) { limiter_.setPreGainDb(gainDb); }
+void RonovaAudioEngine::setVolumeUpscalerGainDb(float gainDb) {
+  limiter_.setPreGainDb(gainDb);
+  std::lock_guard<std::mutex> lock(settingsMutex_);
+  exportSettings_.upscalerDb = std::clamp(gainDb, 0.0f, 24.0f);
+}
 
 void RonovaAudioEngine::setPreampDb(float gainDb) {
   const float safe = dsp::isFiniteSample(gainDb) ? std::clamp(gainDb, -12.0f, 12.0f) : 0.0f;
   preampTarget_.store(dsp::dbToLinear(safe), std::memory_order_relaxed);
+  std::lock_guard<std::mutex> lock(settingsMutex_);
+  exportSettings_.preampDb = safe;
 }
 
 void RonovaAudioEngine::setEqBand(int32_t band, float freqHz, float gainDb, float q) {
   eq_.setBand(band, freqHz, gainDb, q);
+  if (band < 0 || band >= ExportSettings::kBands) return;
+  std::lock_guard<std::mutex> lock(settingsMutex_);
+  exportSettings_.bands[band].freqHz = freqHz;
+  exportSettings_.bands[band].gainDb = gainDb;
+  exportSettings_.bands[band].q = q;
 }
 
-void RonovaAudioEngine::setEqBandType(int32_t band, int32_t type) { eq_.setBandType(band, type); }
+void RonovaAudioEngine::setEqBandType(int32_t band, int32_t type) {
+  eq_.setBandType(band, type);
+  if (band < 0 || band >= ExportSettings::kBands) return;
+  std::lock_guard<std::mutex> lock(settingsMutex_);
+  exportSettings_.bands[band].type = type;
+}
 
-void RonovaAudioEngine::setSubBassBoost(float amount) { exciter_.setAmount(amount); }
+void RonovaAudioEngine::setSubBassBoost(float amount) {
+  exciter_.setAmount(amount);
+  std::lock_guard<std::mutex> lock(settingsMutex_);
+  exportSettings_.subBass = std::clamp(amount, 0.0f, 1.0f);
+}
 
-void RonovaAudioEngine::setStereoWidth(float width) { width_.setWidth(width); }
+void RonovaAudioEngine::setStereoWidth(float width) {
+  width_.setWidth(width);
+  std::lock_guard<std::mutex> lock(settingsMutex_);
+  exportSettings_.stereoWidth = std::clamp(width, 0.0f, 2.0f);
+}
 
-void RonovaAudioEngine::setMonoMode(bool mono) { width_.setMono(mono); }
+void RonovaAudioEngine::setMonoMode(bool mono) {
+  width_.setMono(mono);
+  std::lock_guard<std::mutex> lock(settingsMutex_);
+  exportSettings_.mono = mono;
+}
+
+ExportSettings RonovaAudioEngine::exportSettings() const {
+  ExportSettings copy;
+  {
+    std::lock_guard<std::mutex> lock(settingsMutex_);
+    copy = exportSettings_;
+  }
+  copy.speed = speed_.load(std::memory_order_acquire);
+  copy.reverb = reverbEnabled_.load(std::memory_order_acquire);
+  copy.ronovaEngaged = ronovaEngaged_.load(std::memory_order_acquire);
+  copy.ronovaDeviceType = deviceTypeForProfile(hardwareProfile_.load(std::memory_order_acquire));
+  return copy;
+}
 
 int32_t RonovaAudioEngine::engageRonovaMode(bool enabled) {
   std::lock_guard<std::mutex> lock(controlMutex_);
