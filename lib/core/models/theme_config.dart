@@ -1,3 +1,4 @@
+import 'package:flutter/foundation.dart' show listEquals;
 import 'package:flutter/material.dart';
 
 enum AppThemeMode {
@@ -62,6 +63,8 @@ class ThemeConfig {
     this.wheel2Color = const Color(0xFFFF3B5C),
     this.presetName = 'Custom',
     this.backgroundImagePath,
+    this.backgroundVideoPaths = const <String>[],
+    this.spinDisc = true,
     this.backgroundDimOpacity = 0.35,
     this.artDimLevel = 0.0,
     this.isMonoMode = false,
@@ -133,6 +136,13 @@ class ThemeConfig {
   /// Absolute path of the user-picked wallpaper, or null for none.
   final String? backgroundImagePath;
 
+  /// Video wallpapers that play one after another (cycling). Empty unless the user added videos.
+  /// When two or more are present they cycle; [backgroundImagePath] mirrors the first one.
+  final List<String> backgroundVideoPaths;
+
+  /// Slowly spins the round album art / sigil in the player box.
+  final bool spinDisc;
+
   /// Dim applied over the wallpaper: 0.0 .. [maxBackgroundDim].
   final double backgroundDimOpacity;
 
@@ -165,6 +175,8 @@ class ThemeConfig {
     Color? wheel2Color,
     String? presetName,
     String? backgroundImagePath,
+    List<String>? backgroundVideoPaths,
+    bool? spinDisc,
     bool clearBackgroundImage = false,
     double? backgroundDimOpacity,
     double? artDimLevel,
@@ -182,6 +194,10 @@ class ThemeConfig {
       wheel2Color: wheel2Color ?? this.wheel2Color,
       presetName: presetName ?? this.presetName,
       backgroundImagePath: clearBackgroundImage ? null : (backgroundImagePath ?? this.backgroundImagePath),
+      backgroundVideoPaths: clearBackgroundImage
+          ? const <String>[]
+          : (backgroundVideoPaths ?? this.backgroundVideoPaths),
+      spinDisc: spinDisc ?? this.spinDisc,
       backgroundDimOpacity:
           (backgroundDimOpacity ?? this.backgroundDimOpacity).clamp(0.0, maxBackgroundDim).toDouble(),
       artDimLevel: snapArtDimLevel(artDimLevel ?? this.artDimLevel),
@@ -202,6 +218,8 @@ class ThemeConfig {
       'wheel2Color': wheel2Color.toARGB32(),
       'presetName': presetName,
       'backgroundImagePath': backgroundImagePath,
+      'backgroundVideoPaths': backgroundVideoPaths,
+      'spinDisc': spinDisc,
       'backgroundDimOpacity': backgroundDimOpacity,
       'artDimLevel': artDimLevel,
       'isMonoMode': isMonoMode,
@@ -234,6 +252,12 @@ class ThemeConfig {
       wheel2Color: Color(_asInt(json['wheel2Color'], 0xFFFF3B5C)),
       presetName: json['presetName'] is String ? json['presetName']! as String : 'Custom',
       backgroundImagePath: background is String && background.isNotEmpty ? background : null,
+      backgroundVideoPaths: <String>[
+        if (json['backgroundVideoPaths'] is List)
+          for (final item in json['backgroundVideoPaths']! as List)
+            if (item is String && item.isNotEmpty) item,
+      ],
+      spinDisc: _asBool(json['spinDisc'], true),
       backgroundDimOpacity: _asDouble(json['backgroundDimOpacity'], 0.35).clamp(0.0, maxBackgroundDim).toDouble(),
       artDimLevel: snapArtDimLevel(artDim),
       isMonoMode: _asBool(json['isMonoMode'], false),
@@ -255,6 +279,8 @@ class ThemeConfig {
             other.wheel2Color == wheel2Color &&
             other.presetName == presetName &&
             other.backgroundImagePath == backgroundImagePath &&
+            listEquals(other.backgroundVideoPaths, backgroundVideoPaths) &&
+            other.spinDisc == spinDisc &&
             other.backgroundDimOpacity == backgroundDimOpacity &&
             other.artDimLevel == artDimLevel &&
             other.isMonoMode == isMonoMode &&
@@ -273,6 +299,8 @@ class ThemeConfig {
         wheel2Color,
         presetName,
         backgroundImagePath,
+        Object.hashAll(backgroundVideoPaths),
+        spinDisc,
         backgroundDimOpacity,
         artDimLevel,
         isMonoMode,
