@@ -102,6 +102,19 @@ RONOVA_API void ronova_set_sub_bass_808(float amount);        /* = ronova_set_su
 RONOVA_API int32_t ronova_engage_ronova_mode(int32_t enabled);
 RONOVA_API void ronova_set_hardware_profile(int32_t profile_id);
 
+/* ---- Offline export: bake the current sound settings into a file --------
+ * Runs on a background thread; poll ronova_export_state / ronova_export_progress_permille.
+ * format: 0 = 24-bit WAV, 1 = 320 kbps MP3 (if compiled in), 2 = 16-bit WAV (feeds the Opus encoder).
+ * state : 0 idle, 1 running, 2 done, 3 failed, 4 cancelled. */
+
+RONOVA_API int32_t ronova_export_start(const char* input_path, const char* output_path,
+                                       int32_t format, int32_t sample_rate_hz);
+RONOVA_API int32_t ronova_export_state(void);
+RONOVA_API int32_t ronova_export_progress_permille(void);
+RONOVA_API void ronova_export_cancel(void);
+RONOVA_API const char* ronova_export_error(void);   /* valid until the next call from the same thread */
+RONOVA_API int32_t ronova_export_mp3_supported(void);
+
 #ifdef __cplusplus
 } /* extern "C" */
 #endif

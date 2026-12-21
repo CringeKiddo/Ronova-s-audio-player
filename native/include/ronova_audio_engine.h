@@ -25,6 +25,7 @@
 #include "lock_free_ring_buffer.h"
 #include "native_audio_decoder.h"
 #include "parametric_eq_dsp.h"
+#include "ronova_export_types.h"
 #include "ronova_mode_dsp.h"
 #include "speed_reverb_dsp.h"
 
@@ -70,6 +71,10 @@ class RonovaAudioEngine {
   // ---- Ronova mode ----------------------------------------------------------------------------
   int32_t engageRonovaMode(bool enabled);
   void setHardwareProfile(int32_t profileId);
+
+  // ---- Offline export -------------------------------------------------------------------------
+  // Copy of every sound-shaping setting, used by the offline exporter to render an edited file.
+  ExportSettings exportSettings() const;
 
   // ---- Diagnostics ----------------------------------------------------------------------------
   static const char* version();
@@ -140,6 +145,10 @@ class RonovaAudioEngine {
   int hardwareRateCacheValue_ = 0;
   std::atomic<int> streamSharing_{0};
   std::atomic<int64_t> lastActiveMs_{0};
+
+  // ---- Mirror of the sound settings for the offline exporter ---------------------------------
+  mutable std::mutex settingsMutex_;
+  ExportSettings exportSettings_;
 
   // ---- Shared atomics -----------------------------------------------------------------------
   std::atomic<bool> playing_{false};
