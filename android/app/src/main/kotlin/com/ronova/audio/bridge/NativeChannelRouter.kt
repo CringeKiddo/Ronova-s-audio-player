@@ -7,6 +7,7 @@ import android.content.Intent
 import android.net.Uri
 import android.provider.MediaStore
 import android.provider.Settings
+import com.ronova.audio.export.AudioExportSaver
 import com.ronova.audio.hardware.HeadsetHardwareAnalyzer
 import com.ronova.audio.scanner.FastMediaStoreScanner
 import com.ronova.audio.services.RonovaFloatingOverlayService
@@ -95,6 +96,26 @@ object NativeChannelRouter {
                     } catch (e: Exception) {
                         result.success(false)
                     }
+                }
+            }
+
+            // ---- Export (save the edited song to Downloads) ---------------------------------------
+            "saveExportedAudio" -> {
+                val tempPath = call.argument<String>("tempPath") ?: ""
+                val format = call.argument<String>("format") ?: "wav"
+                val baseName = call.argument<String>("baseName") ?: "Ronova export"
+                scope.launch {
+                    val outcome: Map<String, Any?> = withContext(Dispatchers.IO) {
+                        try {
+                            val saved = AudioExportSaver.save(appContext, tempPath, format, baseName)
+                            mapOf("ok" to true, "name" to saved.displayName, "location" to saved.location)
+                        } catch (e: AudioExportSaver.ExportFailure) {
+                            mapOf("ok" to false, "error" to (e.message ?: "Export failed"))
+                        } catch (e: Exception) {
+                            mapOf("ok" to false, "error" to (e.message ?: "Export failed"))
+                        }
+                    }
+                    result.success(outcome)
                 }
             }
 
