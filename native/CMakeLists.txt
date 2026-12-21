@@ -8,6 +8,7 @@ project(ronova_dsp VERSION 0.1.0 LANGUAGES C CXX)
 set(RONOVA_THIRD_PARTY_DIR ${CMAKE_CURRENT_SOURCE_DIR}/third_party)
 set(OBOE_DIR ${RONOVA_THIRD_PARTY_DIR}/oboe)
 set(SOUNDTOUCH_DIR ${RONOVA_THIRD_PARTY_DIR}/soundtouch)
+set(SHINE_DIR ${RONOVA_THIRD_PARTY_DIR}/shine)
 
 if(NOT EXISTS ${OBOE_DIR}/CMakeLists.txt)
     message(FATAL_ERROR
@@ -56,6 +57,26 @@ set_target_properties(soundtouch PROPERTIES
     POSITION_INDEPENDENT_CODE ON)
 
 # ---------------------------------------------------------------------------
+# Shine MP3 encoder (OPTIONAL). CI fetches it and only drops the ".ronova_ok" marker when it
+# compiles cleanly on the build machine, so a missing / incompatible Shine can never break the
+# build: MP3 export just reports "not available" and WAV / Opus keep working.
+# ---------------------------------------------------------------------------
+set(RONOVA_HAS_SHINE 0)
+if(EXISTS ${SHINE_DIR}/.ronova_ok AND EXISTS ${SHINE_DIR}/src/lib/layer3.h)
+    file(GLOB SHINE_SOURCES CONFIGURE_DEPENDS ${SHINE_DIR}/src/lib/*.c)
+    if(SHINE_SOURCES)
+        add_library(shine STATIC ${SHINE_SOURCES})
+        target_include_directories(shine PUBLIC ${SHINE_DIR}/src/lib)
+        target_compile_options(shine PRIVATE -O3 -fvisibility=hidden -w)
+        set_target_properties(shine PROPERTIES C_STANDARD 99 POSITION_INDEPENDENT_CODE ON)
+        set(RONOVA_HAS_SHINE 1)
+        message(STATUS "Shine MP3 encoder: enabled")
+    endif()
+else()
+    message(STATUS "Shine MP3 encoder: not available (MP3 export disabled)")
+endif()
+
+# ---------------------------------------------------------------------------
 # Ronova DSP shared library
 # ---------------------------------------------------------------------------
 file(GLOB RONOVA_SOURCES CONFIGURE_DEPENDS ${CMAKE_CURRENT_SOURCE_DIR}/src/*.cpp)
@@ -87,6 +108,11 @@ target_compile_options(ronova_dsp PRIVATE
 # SIMD: NEON is enabled by default on arm64-v8a; x86_64 gets SSE4.2.
 if(ANDROID_ABI STREQUAL "x86_64")
     target_compile_options(ronova_dsp PRIVATE -msse4.2 -mpopcnt)
+endif()
+
+if(RONOVA_HAS_SHINE)
+    target_compile_definitions(ronova_dsp PRIVATE RONOVA_HAS_SHINE=1)
+    target_link_libraries(ronova_dsp PRIVATE shine)
 endif()
 
 target_link_libraries(ronova_dsp PRIVATE
