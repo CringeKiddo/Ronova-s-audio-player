@@ -90,7 +90,36 @@ class RonovaThemeController extends StateNotifier<ThemeConfig> {
 
   // ---- Wallpaper ----
 
-  void setBackgroundImage(String path) => _commit(state.copyWith(backgroundImagePath: path));
+  /// A single photo or video (clears any video list).
+  void setBackgroundImage(String path) => _commit(
+        state.copyWith(backgroundImagePath: path, backgroundVideoPaths: const <String>[]),
+      );
+
+  /// Replaces the cycling video list. One video loops; two or more play one after another.
+  void setBackgroundVideos(List<String> paths) {
+    final clean = <String>[
+      for (final path in paths)
+        if (path.isNotEmpty) path,
+    ];
+    if (clean.isEmpty) {
+      clearBackgroundImage();
+      return;
+    }
+    _commit(state.copyWith(backgroundImagePath: clean.first, backgroundVideoPaths: clean));
+  }
+
+  /// The list that is actually playing: the video list, or the single video / photo.
+  List<String> get activeVideoList => state.backgroundVideoPaths;
+
+  void removeBackgroundVideo(String path) {
+    final next = <String>[
+      for (final item in state.backgroundVideoPaths)
+        if (item != path) item,
+    ];
+    setBackgroundVideos(next);
+  }
+
+  void setDiscSpin(bool enabled) => _commit(state.copyWith(spinDisc: enabled));
 
   void clearBackgroundImage() => _commit(state.copyWith(clearBackgroundImage: true));
 
