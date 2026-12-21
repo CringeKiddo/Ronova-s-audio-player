@@ -112,26 +112,24 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> with WidgetsBin
     }
   }
 
-  Future<void> _pickWallpaper({bool video = false}) async {
+  Future<void> _pickWallpaper() async {
     if (_pickingWallpaper) return;
     setState(() => _pickingWallpaper = true);
     try {
       final picker = ImagePicker();
-      final XFile? picked = video
-          ? await picker.pickVideo(source: ImageSource.gallery)
-          : await picker.pickImage(
-              source: ImageSource.gallery,
-              maxWidth: 2160,
-              maxHeight: 2160,
-              imageQuality: 92,
-            );
+      final XFile? picked = await picker.pickImage(
+        source: ImageSource.gallery,
+        maxWidth: 2160,
+        maxHeight: 2160,
+        imageQuality: 92,
+      );
       if (picked == null) return;
       final dir = await getApplicationSupportDirectory();
-      final extension = p.extension(picked.path).isEmpty ? (video ? '.mp4' : '.jpg') : p.extension(picked.path);
+      final extension = p.extension(picked.path).isEmpty ? '.jpg' : p.extension(picked.path);
       final target = p.join(dir.path, 'wallpaper_${DateTime.now().millisecondsSinceEpoch}$extension');
       await File(picked.path).copy(target);
       if (!mounted) return;
-      await _deleteStoredWallpaper(ref.read(themeSettingsProvider).backgroundImagePath);
+      await _deleteCurrentWallpaperFiles();
       ref.read(themeSettingsProvider.notifier).setBackgroundImage(target);
     } catch (error) {
       if (mounted) showRonovaSnack(context, 'Could not use that photo: $error');
@@ -140,10 +138,77 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> with WidgetsBin
     }
   }
 
+  /// Pick one or more videos. They are ADDED to the cycling list (two or more play one after another).
+  Future<void> _pickVideos() async {
+    if (_pickingWallpaper) return;
+    setState(() => _pickingWallpaper = true);
+    try {
+      final picker = ImagePicker();
+      final List<XFile> picked = await picker.pickMultipleMedia();
+      final videos = <XFile>[
+        for (final file in picked)
+          if (isVideoPath(file.path) || isVideoPath(file.name)) file,
+      ];
+      if (videos.isEmpty) {
+        if (picked.isNotEmpty && mounted) showRonovaSnack(context, 'Pick video files (mp4, mov, webm ...).');
+        return;
+      }
+      final dir = await getApplicationSupportDirectory();
+      final copied = <String>[];
+      var counter = 0;
+      for (final video in videos) {
+        final extension = p.extension(video.path).isEmpty ? '.mp4' : p.extension(video.path);
+        final target = p.join(dir.path, 'wallpaper_${DateTime.now().millisecondsSinceEpoch}_${counter++}$extension');
+        await File(video.path).copy(target);
+        copied.add(target);
+      }
+      if (!mounted) return;
+      final config = ref.read(themeSettingsProvider);
+      final existing = <String>[
+        ...config.backgroundVideoPaths,
+        // A single video chosen with an older build lives in backgroundImagePath only.
+        if (config.backgroundVideoPaths.isEmpty &&
+            config.backgroundImagePath != null &&
+            isVideoPath(config.backgroundImagePath))
+          config.backgroundImagePath!,
+      ];
+      if (existing.isEmpty && config.backgroundImagePath != null) {
+        await _deleteStoredWallpaper(config.backgroundImagePath);  // replacing a photo
+      }
+      ref.read(themeSettingsProvider.notifier).setBackgroundVideos(<String>[...existing, ...copied]);
+      if (mounted && existing.length + copied.length > 1) {
+        showRonovaSnack(context, '${existing.length + copied.length} videos will cycle one after another.');
+      }
+    } catch (error) {
+      if (mounted) showRonovaSnack(context, 'Could not use that video: $error');
+    } finally {
+      if (mounted) setState(() => _pickingWallpaper = false);
+    }
+  }
+
+  Future<void> _removeVideo(String path) async {
+    ref.read(themeSettingsProvider.notifier).removeBackgroundVideo(path);
+    await _deleteStoredWallpaper(path);
+  }
+
+  Future<void> _deleteCurrentWallpaperFiles() async {
+    final config = ref.read(themeSettingsProvider);
+    await _deleteStoredWallpaper(config.backgroundImagePath);
+    for (final path in config.backgroundVideoPaths) {
+      await _deleteStoredWallpaper(path);
+    }
+  }
+
   Future<void> _resetWallpaper() async {
-    final old = ref.read(themeSettingsProvider).backgroundImagePath;
+    final config = ref.read(themeSettingsProvider);
+    final oldPaths = <String>[
+      if (config.backgroundImagePath != null) config.backgroundImagePath!,
+      ...config.backgroundVideoPaths,
+    ];
     ref.read(themeSettingsProvider.notifier).clearBackgroundImage();
-    await _deleteStoredWallpaper(old);
+    for (final path in oldPaths) {
+      await _deleteStoredWallpaper(path);
+    }
   }
 
   Future<void> _deleteStoredWallpaper(String? path) async {
@@ -284,8 +349,8 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> with WidgetsBin
                                 child: _GradientButton(
                                   palette: palette,
                                   icon: Icons.video_library_rounded,
-                                  label: _pickingWallpaper ? 'Opening...' : 'Video',
-                                  onPressed: _pickingWallpaper ? null : () => _pickWallpaper(video: true),
+                                  label: _pickingWallpaper ? 'Opening...' : 'Videos',
+                                  onPressed: _pickingWallpaper ? null : _pickVideos,
                                 ),
                               ),
                               const SizedBox(width: 6),
@@ -300,6 +365,14 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> with WidgetsBin
                               ),
                             ],
                           ),
+                          if (config.backgroundVideoPaths.length > 1) ...<Widget>[
+                            const SizedBox(height: 10),
+                            _VideoCycleList(
+                              palette: palette,
+                              paths: config.backgroundVideoPaths,
+                              onRemove: _removeVideo,
+                            ),
+                          ],
                           const SizedBox(height: 10),
                           _LabeledSlider(
                             palette: palette,
@@ -789,6 +862,59 @@ class _WheelCard extends StatelessWidget {
   }
 }
 
+/// The cycling video list with a remove button per video.
+class _VideoCycleList extends StatelessWidget {
+  const _VideoCycleList({required this.palette, required this.paths, required this.onRemove});
+
+  final RonovaPalette palette;
+  final List<String> paths;
+  final ValueChanged<String> onRemove;
+
+  @override
+  Widget build(BuildContext context) {
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.start,
+      children: <Widget>[
+        Text('Cycling order', style: TextStyle(color: palette.textSecondary, fontSize: 13)),
+        const SizedBox(height: 6),
+        for (var i = 0; i < paths.length; i++)
+          Container(
+            margin: const EdgeInsets.only(bottom: 6),
+            padding: const EdgeInsets.only(left: 12, right: 2),
+            height: 40,
+            decoration: BoxDecoration(
+              color: palette.surface,
+              borderRadius: BorderRadius.circular(14),
+              border: Border.all(color: palette.border),
+            ),
+            child: Row(
+              children: <Widget>[
+                Text('${i + 1}', style: TextStyle(color: palette.accentText, fontWeight: FontWeight.w800, fontSize: 13)),
+                const SizedBox(width: 12),
+                Icon(Icons.movie_rounded, size: 18, color: palette.textSecondary),
+                const SizedBox(width: 8),
+                Expanded(
+                  child: Text(
+                    'Video ${i + 1}',
+                    maxLines: 1,
+                    overflow: TextOverflow.ellipsis,
+                    style: TextStyle(color: palette.textPrimary, fontSize: 13.5),
+                  ),
+                ),
+                IconButton(
+                  visualDensity: VisualDensity.compact,
+                  tooltip: 'Remove',
+                  onPressed: () => onRemove(paths[i]),
+                  icon: Icon(Icons.close_rounded, size: 18, color: palette.textMuted),
+                ),
+              ],
+            ),
+          ),
+      ],
+    );
+  }
+}
+
 class _WallpaperPreview extends StatelessWidget {
   const _WallpaperPreview({required this.palette, required this.config});
 
@@ -807,14 +933,14 @@ class _WallpaperPreview extends StatelessWidget {
           fit: StackFit.expand,
           children: <Widget>[
             ColoredBox(color: palette.bg),
-            if (path != null && isVideoPath(path)) ...<Widget>[
+            if (path != null && (config.backgroundVideoPaths.length > 1 || isVideoPath(path))) ...<Widget>[
               Center(
                 child: Column(
                   mainAxisSize: MainAxisSize.min,
                   children: <Widget>[
                     Icon(Icons.movie_rounded, color: palette.accentText, size: 34),
                     const SizedBox(height: 6),
-                    Text('Video wallpaper (muted, looping)', style: TextStyle(color: palette.textSecondary, fontSize: 12.5)),
+                    Text(config.backgroundVideoPaths.length > 1 ? '${config.backgroundVideoPaths.length} videos cycling (muted)' : 'Video wallpaper (muted, looping)', style: TextStyle(color: palette.textSecondary, fontSize: 12.5)),
                   ],
                 ),
               ),
