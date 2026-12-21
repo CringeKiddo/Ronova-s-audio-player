@@ -239,6 +239,32 @@ class NativePlatformService {
     return ok ?? false;
   }
 
+  /// Finishes an export: encodes to Opus when asked and copies the file into the Downloads folder.
+  /// [format] is `wav`, `mp3` or `opus`; [baseName] has no extension. Returns `{ok, name, location}`
+  /// or `{ok: false, error}`.
+  Future<({bool ok, String name, String error})> saveExportedAudio({
+    required String tempPath,
+    required String format,
+    required String baseName,
+  }) async {
+    try {
+      final map = await _invoke<Map<Object?, Object?>>('saveExportedAudio', <String, Object?>{
+        'tempPath': tempPath,
+        'format': format,
+        'baseName': baseName,
+      });
+      if (map == null) return (ok: false, name: '', error: 'Saving is only available on Android.');
+      final ok = map['ok'] == true;
+      return (
+        ok: ok,
+        name: '${map['name'] ?? ''}',
+        error: ok ? '' : '${map['error'] ?? 'Export failed'}',
+      );
+    } on PlatformException catch (error) {
+      return (ok: false, name: '', error: error.message ?? 'Export failed');
+    }
+  }
+
   // ---- Hardware --------------------------------------------------------------------------------
 
   Future<HeadsetHardwareInfo> analyzeHeadsetHardware() async {
