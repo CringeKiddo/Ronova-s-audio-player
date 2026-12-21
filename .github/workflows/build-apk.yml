@@ -120,6 +120,28 @@ jobs:
           test -f native/third_party/oboe/include/oboe/Oboe.h
           test -f native/third_party/soundtouch/include/SoundTouch.h
 
+      - name: Fetch optional MP3 encoder (Shine) - never fails the build
+        continue-on-error: true
+        shell: bash
+        run: |
+          set +e
+          rm -rf native/third_party/shine
+          git clone --depth 1 https://github.com/toots/shine.git native/third_party/shine || exit 0
+          cd native/third_party/shine
+          test -f src/lib/layer3.h || { echo "Shine layout unexpected - MP3 export stays off"; exit 0; }
+          # Only enable MP3 if Shine's C sources AND our wrapper compile cleanly on this machine.
+          ok=1
+          for f in src/lib/*.c; do
+            gcc -std=gnu99 -fsyntax-only -I src/lib "$f" || ok=0
+          done
+          g++ -std=c++20 -fsyntax-only -DRONOVA_HAS_SHINE=1 -I ../../include -I src/lib ../../src/ronova_mp3_encoder.cpp || ok=0
+          if [ "$ok" = "1" ]; then
+            touch .ronova_ok
+            echo "Shine verified - MP3 export enabled"
+          else
+            echo "Shine did not pass the compile check - MP3 export stays off"
+          fi
+
       - name: Bootstrap Gradle wrapper if missing
         shell: bash
         run: |
